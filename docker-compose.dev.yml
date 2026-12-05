@@ -1,0 +1,67 @@
+# Example configuration for development: builds the image from this
+# checkout instead of pulling the published image.
+#
+# Configuration is identical to docker-compose.yml.
+
+services:
+  ets2:
+    build:
+      context: .
+    image: ets2-server:local
+
+    # The built image ships a HEALTHCHECK (checks the server process), so
+    # `docker compose ps` shows health status, and other services can
+    # wait for readiness with depends_on: condition: service_healthy.
+
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    ports:
+      - "27015:27015/tcp"
+      - "27015:27015/udp"
+      - "27016:27016/tcp"
+      - "27016:27016/udp"
+
+    # Host networking instead of port mapping makes the server appear in
+    # the in-game server list. With port mapping the server does not show
+    # up there, but you can still join via the direct join token that is
+    # displayed in the logs on startup.
+    #network_mode: host
+
+    volumes:
+      # Save data, server config, server packages, and banlist.
+      - ets2-data:/home/steam/.local/share/Euro Truck Simulator 2
+
+      # Server files (installed by SteamCMD at startup).
+      # Only mount if you know what you are doing. Can lead to
+      # permissions issues.
+      #- /opt/ets2-server/game-data:/app
+
+    environment:
+      ETS_SERVER_UPDATE_ON_START: "true"
+      ETS_SERVER_NAME: "My Server"
+      ETS_SERVER_DESCRIPTION: "My server description"
+      ETS_SERVER_WELCOME_MESSAGE: "Welcome to my server!"
+      ETS_SERVER_PASSWORD: "abc123"
+      ETS_SERVER_MAX_PLAYERS: "8"
+      ETS_SERVER_PORT: "27015"
+      ETS_SERVER_QUERY_PORT: "27016"
+      # Keeps a stable entry in the server list; see docs/configuration.md
+      #ETS_SERVER_LOGON_TOKEN: "your-token-here"
+      # More variables: docs/configuration.md
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ets2-data:
