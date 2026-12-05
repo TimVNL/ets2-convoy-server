@@ -1,0 +1,7 @@
+# DL3008: Debian packages are deliberately unpinned so security updates
+# flow through the base image and the weekly rebuild.
+# DL3066: The steam user exists in the image's /etc/passwd; a name-based
+# USER is correct here (the rule targets host-side user resolution).
+ignored:
+  - DL3008
+  - DL3066

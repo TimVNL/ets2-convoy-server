@@ -1,0 +1,15 @@
+.git/
+.gitignore
+.github/
+__pycache__/
+.env
+.env.*
+!.env.example
+ETS_SERVER_README.md
+README.md
+docker-compose.yml
+docker-compose.dev.yml
+docs/
+tests/
+ci/
+LICENSE
