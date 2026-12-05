@@ -1,0 +1,149 @@
+name: Publish ETS2 image
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly rebuild (Tuesdays 04:00 UTC) to pick up Debian security updates
+    - cron: "0 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Run tests
+        run: python -m unittest discover -s tests
+
+  build:
+    needs: test
+    # ubuntu-24.04: the 26.04 image ships Docker 29.4.2, whose seccomp profile
+    # blocks the 32-bit socketcall syscall steamcmd needs (runner-images#14790)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # Full history so git describe can find tags.
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        # VERSION in the repository is a placeholder ("dev"); the image
+        # version comes from the nearest git tag (falling back to the
+        # commit SHA when no tag exists) and is baked into the image so
+        # the entrypoint can report it at runtime.
+        run: |
+          version="$(git describe --tags --always)"
+          version="${version#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "$version" > VERSION
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          # Always check the registry for a newer base-image digest so the
+          # weekly rebuild really picks up Debian security updates.
+          pull: true
+          tags: |
+            ghcr.io/timvnl/ets2-convoy-server:latest
+            ghcr.io/timvnl/ets2-convoy-server:v${{ steps.version.outputs.version }}
+          labels: org.opencontainers.image.version=v${{ steps.version.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Prepare smoke cache key
+        id: cachekey
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache steamcmd game files
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/ets2-smoke-cache
+          key: ets2-smoke-steamapp-${{ steps.cachekey.outputs.date }}
+          restore-keys: |
+            ets2-smoke-steamapp-
+
+      - name: Smoke test (server starts)
+        run: ci/smoke-test.sh ghcr.io/timvnl/ets2-convoy-server:latest
+        env:
+          # steamcmd download + map load can exceed 15 min on 2-vCPU runners
+          SMOKE_TIMEOUT_SECONDS: "1500"
+          SMOKE_CACHE_DIR: ${{ runner.temp }}/ets2-smoke-cache
+
+      - name: Smoke test (read-only root filesystem)
+        run: ci/smoke-test.sh ghcr.io/timvnl/ets2-convoy-server:latest
+        env:
+          SMOKE_TIMEOUT_SECONDS: "1500"
+          SMOKE_CACHE_DIR: ${{ runner.temp }}/ets2-smoke-cache
+          # Mirrors docker-compose.readonly.yml: the root filesystem is
+          # read-only, scratch paths become tmpfs, and the save directory
+          # (the game's home) is a writable named volume at its default
+          # path. The Steam appcache and game-file bind mounts from the
+          # script remain writable.
+          SMOKE_DOCKER_FLAGS: >-
+            --read-only
+            --tmpfs /tmp:size=128m
+            --tmpfs /var/tmp
+            --tmpfs /run
+            --tmpfs /home/steam/.cache
+            --tmpfs /home/steam/.steam
+            -v ets2-smoke-ro-steamcmd:/home/steam/steamcmd
+            -v ets2-smoke-ro-data:"/home/steam/.local/share/Euro Truck Simulator 2"
+
+      - name: Scan image (Trivy)
+        # Report-only: findings go to the Security tab, nothing gates the
+        # push. ignore-unfixed hides distro vulnerabilities that have no
+        # available fix; continue-on-error keeps scanner or network
+        # failures from blocking a release.
+        uses: aquasecurity/trivy-action@v0.36.0
+        continue-on-error: true
+        with:
+          image-ref: ghcr.io/timvnl/ets2-convoy-server:latest
+          format: sarif
+          output: trivy-results.sarif
+          scanners: vuln
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Upload scan results to the Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+      - name: Push image
+        run: |
+          docker push ghcr.io/timvnl/ets2-convoy-server:latest
+          docker push ghcr.io/timvnl/ets2-convoy-server:v${{ steps.version.outputs.version }}
