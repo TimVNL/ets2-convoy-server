@@ -92,11 +92,6 @@ The publish workflow runs the same scan automatically (vulnerabilities
 only, fixable HIGH/CRITICAL findings) and publishes the results to the
 repository's Security tab.
 
-When the pushed image digest differs from the previous one, the publish
-workflow also posts a Discord announcement (optionally pinging a role)
-via the `DISCORD_WEBHOOK_URL` secret; the ping target comes from the
-`DISCORD_PING_ROLE_ID` variable.
-
 Review findings rather than treating a successful scan as a guarantee
 that the image is secure.
 
