@@ -167,7 +167,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Notify Discord on update
-        if: success() && secrets.DISCORD_WEBHOOK_URL != ''
+        if: success()
         continue-on-error: true
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -177,6 +177,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL not set — skipping notification."
+            exit 0
+          fi
+
           if [ -n "$PREV_DIGEST" ] && [ "$PREV_DIGEST" = "$NEW_DIGEST" ]; then
             echo "Image digest unchanged ($NEW_DIGEST) — no notification."
             exit 0
