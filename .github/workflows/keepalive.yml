@@ -1,0 +1,61 @@
+name: Keep schedules alive
+
+# GitHub automatically disables scheduled workflows after 60 days without
+# repository activity (commits on the default branch). A quiet repo would
+# therefore silently stop the weekly image rebuild in publish.yml. This
+# workflow runs daily and commits an empty commit once main has been quiet
+# for 50 days, resetting that timer well before the cutoff. Empty commits
+# also trigger the publish workflow's push trigger, which doubles as a
+# guaranteed rebuild.
+#
+# A third-party keepalive action was deliberately not used; this is a few
+# lines of git with no external dependencies.
+
+on:
+  schedule:
+    # Daily check (off the top of the hour, when runners are less contended)
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Commit empty commit if main is stale
+        run: |
+          set -euo pipefail
+
+          # Commit threshold: 10 days of headroom before GitHub's 60-day
+          # cutoff, so a few missed daily runs still stay safe.
+          readonly min_age_days=50
+          readonly max_age_seconds=$((min_age_days * 86400))
+
+          last_commit="$(git log -1 --format=%ct)"
+          now="$(date +%s)"
+          age_seconds=$((now - last_commit))
+          age_days=$((age_seconds / 86400))
+
+          if [ "${age_seconds}" -lt "${max_age_seconds}" ]; then
+            echo "Last commit on main was ${age_days} days ago; nothing to do"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty \
+            -m "chore: keepalive — reset the scheduled-workflow inactivity timer" \
+            -m "Empty commit created automatically because main had no commits for ${age_days} days. GitHub disables scheduled workflows after 60 days of repository inactivity; this commit resets that timer."
+          git push

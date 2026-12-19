@@ -36,6 +36,7 @@ docs/
   workflows/
     publish.yml
     test.yml
+    keepalive.yml
 README.md
 ```
 
